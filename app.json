@@ -14,7 +14,6 @@
       "package": "com.filhosdeadonai2928.tesouraria",
       "adaptiveIcon": {
         "backgroundColor": "#0F172A"
-              
       },
       "predictiveBackGestureEnabled": false
     },
@@ -44,7 +43,7 @@
         }
       },
       "eas": {
-        "projectId": "2a24f665-3f6a-4df1-a683-dcebda5e4fee"
+        "projectId": "9fc0a506-d6b1-46be-960d-60d6dfe526b2"
       }
     },
     "owner": "giovanisena"
