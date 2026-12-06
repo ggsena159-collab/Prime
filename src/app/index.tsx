@@ -93,10 +93,34 @@ function isoParaBr(dataIso: string): string {
 function brParaIso(dataBr: string): string | null {
   const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dataBr.trim());
   if (!match) return null;
+
   const dia = Number(match[1]);
   const mes = Number(match[2]);
   const ano = Number(match[3]);
-  if (mes < 1 || mes > 12 || dia < 1 || dia > 31) return null;
+
+  if (
+    !Number.isInteger(dia) ||
+    !Number.isInteger(mes) ||
+    !Number.isInteger(ano) ||
+    ano < 1900 ||
+    ano > 2100 ||
+    mes < 1 ||
+    mes > 12 ||
+    dia < 1 ||
+    dia > 31
+  ) {
+    return null;
+  }
+
+  const dataTeste = new Date(ano, mes - 1, dia);
+  if (
+    dataTeste.getFullYear() !== ano ||
+    dataTeste.getMonth() !== mes - 1 ||
+    dataTeste.getDate() !== dia
+  ) {
+    return null;
+  }
+
   return `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
 }
 
@@ -161,24 +185,23 @@ function mesJaFechouOuUltimoDia(ano: number, mes: number): boolean {
   return diaAtual >= obterUltimoDiaDoMes(ano, mes);
 }
 
-function listarMesesEncerradosAteHoje(dataInicioIso?: string): string[] {
+function listarMesesEncerrados(inicioIso?: string): string[] {
   const hoje = new Date();
   const anoAtual = hoje.getFullYear();
   const mesAtual = hoje.getMonth() + 1;
 
-  // Começa em janeiro do ano atual ou no mês do lançamento de mensalidade mais antigo
   let anoCursor = anoAtual;
   let mesCursor = 1;
 
-  if (dataInicioIso) {
-    const [anoStr, mesStr] = dataInicioIso.split('-');
+  if (inicioIso) {
+    const [anoStr, mesStr] = inicioIso.split('-');
     const a = Number(anoStr);
     const m = Number(mesStr);
     if (a >= 2020 && m >= 1 && m <= 12) {
       anoCursor = a;
       mesCursor = m;
-    } 
     }
+  }
 
   const meses: string[] = [];
   while (
@@ -232,40 +255,6 @@ type AjustesMembroMensalidade = {
   mesInicio?: string; // formato 'AAAA-MM' (ex.: '2026-01')
   mesesAtrasoExtras?: number; // quantidade de meses anteriores já em atraso
 };
-
-function listarMesesEncerradosApartirDe(
-  mesInicioIso: string
-): string[] {
-  const hoje = new Date();
-  const anoAtual = hoje.getFullYear();
-  const mesAtual = hoje.getMonth() + 1;
-
-  const [anoStr, mesStr] = mesInicioIso.split('-');
-  let anoCursor = Number(anoStr);
-  let mesCursor = Number(mesStr);
-
-  if (!anoCursor || !mesCursor || mesCursor < 1 || mesCursor > 12) {
-    anoCursor = anoAtual;
-    mesCursor = 1;
-  }
-
-  const meses: string[] = [];
-  while (
-    anoCursor < anoAtual ||
-    (anoCursor === anoAtual && mesCursor <= mesAtual)
-  ) {
-    if (mesJaFechouOuUltimoDia(anoCursor, mesCursor)) {
-      meses.push(`${anoCursor}-${String(mesCursor).padStart(2, '0')}`);
-    }
-    mesCursor += 1;
-    if (mesCursor > 12) {
-      mesCursor = 1;
-      anoCursor += 1;
-    }
-  }
-
-  return meses;
-}
 
 function formatarMesAnoLabel(mesAnoIso: string): string {
   const [ano, mes] = mesAnoIso.split('-');
@@ -407,7 +396,7 @@ function mapearLancamentoDb(row: LinhaLancamentoDb): Lancamento {
           uri: row.comprovante_url,
           nome: row.comprovante_nome || 'comprovante',
           isImagem: Boolean(row.comprovante_is_imagem),
-        }
+        }   
       : undefined,
   };
 }
@@ -423,10 +412,10 @@ export default function HomeScreen() {
   const [senhaLogin, setSenhaLogin] = useState('');
   const [aAutenticar, setAAutenticar] = useState(false);
 
-  const podeEditar = Boolean(emailSessao);
-const isTesoureiro =
-    podeEditar &&
-    emailSessao?.trim().toLowerCase() === 'ggsena.159@gmail.com';
+  const isTesoureiro =
+  Boolean(emailSessao) &&
+  emailSessao?.trim().toLowerCase() === 'ggsena.159@gmail.com';
+  const podeEditar = isTesoureiro;
 
   const [receitaInicial, setReceitaInicial] = useState<number>(0);
   const [editandoReceitaInicial, setEditandoReceitaInicial] = useState(false);
@@ -441,6 +430,9 @@ const isTesoureiro =
   const [valorTexto, setValorTexto] = useState('');
   const [dataTexto, setDataTexto] = useState(() => isoParaBr(obterDataHojeIso()));
   const [comprovante, setComprovante] = useState<AnexoComprovante | null>(null);
+  const [urlComprovanteExistente, setUrlComprovanteExistente] = useState<
+    string | null
+  >(null);
 
   // Estados para o menu editável de membros na categoria MENSALIDADE
   const [membrosMensalidade, setMembrosMensalidade] = useState<string[]>([]);
@@ -567,30 +559,45 @@ const [mostrarModalTutorial, setMostrarModalTutorial] = useState(false);
   async function sincronizarListaMembrosNuvem(novaLista: string[]) {
     if (!isTesoureiro) return;
 
-    const { error: deleteError } = await supabase
-      .from('membros_mensalidade')
-      .delete()
-      .neq('nome', '');
+    const { data: existentes, error: selectError } = await supabase
+  .from('membros_mensalidade')
+  .select('nome');
 
-    if (deleteError) {
-      throw deleteError;
-    }
+if (selectError) {
+  throw selectError;
+}
 
-    if (novaLista.length > 0) {
-      const registros = novaLista.map((nome, idx) => ({
-        nome,
-        ordem: idx,
-        atualizado_em: new Date().toISOString(),
-      }));
+const nomesExistentes = (existentes ?? []).map((row) => row.nome);
+const nomesRemovidos = nomesExistentes.filter(
+  (nomeExistente) => !novaLista.includes(nomeExistente)
+);
 
-      const { error: insertError } = await supabase
-        .from('membros_mensalidade')
-        .insert(registros);
+if (nomesRemovidos.length > 0) {
+  const { error: deleteError } = await supabase
+    .from('membros_mensalidade')
+    .delete()
+    .in('nome', nomesRemovidos);
 
-      if (insertError) {
-        throw insertError;
-      }
-    }
+  if (deleteError) {
+    throw deleteError;
+  }
+}
+
+if (novaLista.length > 0) {
+  const registros = novaLista.map((nome, idx) => ({
+    nome,
+    ordem: idx,
+    atualizado_em: new Date().toISOString(),
+  }));
+
+  const { error: upsertError } = await supabase
+    .from('membros_mensalidade')
+    .upsert(registros, { onConflict: 'nome' });
+
+  if (upsertError) {
+    throw upsertError;
+  }
+}
   }
 
   async function sincronizarAjusteMembroNuvem(
@@ -1049,6 +1056,7 @@ const mesAtual = obterMesAtualIso();
     setValorTexto('');
     setDataTexto(isoParaBr(obterDataHojeIso()));
     setComprovante(null);
+    setUrlComprovanteExistente(null);
     setMembroSelecionado(null);
     cancelarEdicaoMembro();
   }
@@ -1091,6 +1099,7 @@ const mesAtual = obterMesAtualIso();
     setValorTexto(item.valor.toFixed(2).replace('.', ','));
     setDataTexto(item.dataBr);
     setComprovante(item.comprovante ?? null);
+    setUrlComprovanteExistente(item.comprovante?.uri ?? null);
     const membroCorrespondente =
       item.categoria === 'MENSALIDADE'
         ? membrosMensalidade.find(
@@ -1224,20 +1233,25 @@ const mesAtual = obterMesAtualIso();
       const dataBr = isoParaBr(dataIso);
       const registroId = editandoId || String(Date.now());
 
-      let urlComprovante: string | null = null;
+    let urlComprovante: string | null =
+  urlComprovanteExistente ?? urlComprovanteExistente ?? null
       if (comprovante) {
-        try {
-          urlComprovante = await enviarComprovanteParaBucket(
-            comprovante,
-            registroId
-          );
-        } catch (err) {
-          const mensagem =
-            err instanceof Error
-              ? err.message
-              : 'Não foi possível enviar o comprovante para o Storage.';
-          Alert.alert('Erro no comprovante', mensagem);
-          return;
+        if (comprovante.uri === urlComprovanteExistente) {
+          urlComprovante = urlComprovanteExistente;
+        } else {
+          try {
+            urlComprovante = await enviarComprovanteParaBucket(
+              comprovante,
+              registroId
+            );
+          } catch (err) {
+            const mensagem =
+              err instanceof Error  
+                ? err.message
+                : 'Não foi possível enviar o comprovante para o Storage.';
+            Alert.alert('Erro no comprovante', mensagem);
+            return;
+          }
         }
       }
 
@@ -1414,7 +1428,7 @@ const mesAtual = obterMesAtualIso();
           ? entradasMensalidade[entradasMensalidade.length - 1].dataIso
           : undefined;
 
-      const mesesFechados = listarMesesEncerradosAteHoje(maisAntigoIso);
+      const mesesFechados = listarMesesEncerrados(maisAntigoIso);
 
       const mesAtualPadrao = obterMesAtualIso();
 
@@ -1423,7 +1437,7 @@ const mesAtual = obterMesAtualIso();
           const alvo = normalizarNome(membro);
           const ajuste = ajustesAtrasoMembros[membro];
           const mesInicioMembro = ajuste?.mesInicio?.trim() || mesAtualPadrao;
-          const mesesBase = listarMesesEncerradosApartirDe(mesInicioMembro);
+          const mesesBase = listarMesesEncerrados(mesInicioMembro)
 
           const mesesEmAtraso = mesesBase.filter((mesAno) => {
             const pagouNesseMes = entradasMensalidade.some((p) => {
@@ -1470,725 +1484,723 @@ const mesAtual = obterMesAtualIso();
       ajustesAtrasoMembros,
     ]);
 
-    function preencherLancamentoMensalidadePendente(
-      nomeMembro: string,
-      mesAnoIso?: string
-    ) {
-      if (!isTesoureiro) {
-        Alert.alert(
-          'Modo de apenas leitura',
-          'Apenas o tesoureiro pode lançar ou quitar mensalidades.'
-        );
-        return;
-      }
-      setTipo('entrada');
-      setCategoria('MENSALIDADE');
-      setMembroSelecionado(nomeMembro);
-      setDescricao(nomeMembro);
-      setValorTexto('130,00');
+function preencherLancamentoMensalidadePendente(
+  nomeMembro: string,
+  mesAnoIso?: string
+) {
+  if (!isTesoureiro) {
+    Alert.alert(
+      'Modo de apenas leitura',
+      'Apenas o tesoureiro pode lançar ou quitar mensalidades.'
+    );
+    return;
+  }
+  setTipo('entrada');
+  setCategoria('MENSALIDADE');
+  setMembroSelecionado(nomeMembro);
+  setDescricao(nomeMembro);
+  setValorTexto('130,00');
 
-      if (mesAnoIso) {
-        const [ano, mes] = mesAnoIso.split('-');
-        const diaHoje = obterDataHojeIso().split('-')[2];
-        const ultimoDia = String(
-          obterUltimoDiaDoMes(Number(ano), Number(mes))
-        ).padStart(2, '0');
-        const diaSeguro = Number(diaHoje) > Number(ultimoDia) ? ultimoDia : diaHoje;
-        setDataTexto(`${diaSeguro}/${mes}/${ano}`);
-      }
-        setMostrarModalAtrasados(false);
-      scrollRef.current?.scrollTo({ y: 0, animated: true });
-    }
+  if (mesAnoIso) {
+    const [anoHoje, mesHoje, diaHoje] = obterDataHojeIso().split('-');
+    setDataTexto(`${diaHoje}/${mesHoje}/${anoHoje}`);
+  }
 
-    async function compartilharListaAtrasados() {
-      if (controleMensalidade.atrasados.length === 0) {
-        Alert.alert('Tudo em dia', 'Não há membros com mensalidade atrasada.');
-        return;
-      }
+  setMostrarModalAtrasados(false);
+  scrollRef.current?.scrollTo({ y: 0, animated: true });
+}
 
-      const linhas = controleMensalidade.atrasados.map(
-        (item) =>
-          `• ${item.nome}: ${item.quantidadeMeses} mês(es) (${item.mesesEmAtraso
-            .map(formatarMesAnoLabel)
-            .join(', ')}) — Devido: ${formatarMoeda(item.valorDevido)}`
-      );
+async function compartilharListaAtrasados() {
+  if (controleMensalidade.atrasados.length === 0) {
+    Alert.alert('Tudo em dia', 'Não há membros com mensalidade atrasada.');
+    return;
+  }
 
-      const mensagem = [
-        'TESOURARIA FILHOS DE ADONIA 2928',
-        'RELATÓRIO DE MENSALIDADES EM ATRASO',
-        `Valor mensal fixo: ${formatarMoeda(VALOR_MENSALIDADE_PADRAO)}`,
-        `Total em aberto: ${formatarMoeda(controleMensalidade.totalEmAtrasoGeral)}`,
-        '',
-        ...linhas,
-      ].join('\n');
+  const linhas = controleMensalidade.atrasados.map(
+    (item) =>
+      `• ${item.nome}: ${item.quantidadeMeses} mês(es) (${item.mesesEmAtraso
+        .map(formatarMesAnoLabel)
+        .join(', ')}) — Devido: ${formatarMoeda(item.valorDevido)}`
+  );
 
-      try {
-        await Share.share({
-          title: 'Mensalidades em Atraso',
-          message: mensagem,
-        });
-      } catch {
-        Alert.alert('Erro', 'Não foi possível partilhar a lista de atrasados.');
-      }
-    }
-    async function compartilharPrestacaoContas() {
-      const periodoTexto = [
-        filtroAplicado.dia ? `Dia ${filtroAplicado.dia}` : null,
-        filtroAplicado.mes ? `Mês ${filtroAplicado.mes}` : null,
-        filtroAplicado.ano ? `Ano ${filtroAplicado.ano}` : null,
-      ]
-        .filter(Boolean)
-        .join(' / ');
+  const mensagem = [
+    'TESOURARIA FILHOS DE ADONIA 2928',
+    'RELATÓRIO DE MENSALIDADES EM ATRASO',
+    `Valor mensal fixo: ${formatarMoeda(VALOR_MENSALIDADE_PADRAO)}`,
+    `Total em aberto: ${formatarMoeda(controleMensalidade.totalEmAtrasoGeral)}`,
+    '',
+    ...linhas,
+  ].join('\n');
 
-      const linhasCategorias = TODAS_CATEGORIAS.map(
-        (cat) => `• ${cat}: ${formatarMoeda(totais.porCategoria[cat] || 0)}`
-      );
+  try {
+    await Share.share({
+      title: 'Mensalidades em Atraso',
+      message: mensagem,
+    });
+  } catch {
+    Alert.alert('Erro', 'Não foi possível partilhar a lista de atrasados.');
+  }
+}
 
-      const linhasLancamentos = lancamentosFiltrados.map(
-        (item) =>
-          `- ${item.dataBr} | ${item.tipo === 'entrada' ? 'ENTRADA' : 'SAÍDA'} | ${item.categoria} | ${item.descricao}: ${item.tipo === 'entrada' ? '+' : '-'}${formatarMoeda(item.valor)}${item.comprovante ? ' [Comprovante]' : ''}`
-      );
+async function compartilharPrestacaoContas() {
+  const periodoTexto = [
+    filtroAplicado.dia ? `Dia ${filtroAplicado.dia}` : null,
+    filtroAplicado.mes ? `Mês ${filtroAplicado.mes}` : null,
+    filtroAplicado.ano ? `Ano ${filtroAplicado.ano}` : null,
+  ]
+    .filter(Boolean)
+    .join(' / ');
 
-      const textoRelatorio = [
-        'TESOURARIA FILHOS DE ADONIA 2928',
-        'PRESTAÇÃO DE CONTAS',
-        `Período: ${periodoTexto || 'Todos os registos'}`,
-        `Filtro de tipo: ${filtroTipo.toUpperCase()}`,
-        '',
-        `Receita Inicial: ${formatarMoeda(receitaInicial)}`,
-        `Total Entradas: + ${formatarMoeda(totais.entradas)}`,
-        `Total Saídas: - ${formatarMoeda(totais.saidas)}`,
-        `Saldo: ${formatarMoeda(totais.saldo)}`,
-        '',
-        'RESUMO POR CATEGORIA:',
-        ...linhasCategorias,
-        '',
-        `LANÇAMENTOS (${lancamentosFiltrados.length}):`,
-        ...(linhasLancamentos.length > 0
-          ? linhasLancamentos
-          : ['Nenhum lançamento no período.']),
-      ].join('\n');
+  const linhasCategorias = TODAS_CATEGORIAS.map(
+    (cat) => `• ${cat}: ${formatarMoeda(totais.porCategoria[cat] || 0)}`
+  );
 
-      try {
-        await Share.share({
-          title: 'Prestação de Contas - Tesouraria Filhos de Adonia 2928',
-          message: textoRelatorio,
-        });
-      } catch {
-        Alert.alert('Erro', 'Não foi possível partilhar a prestação de contas.');
-      }
-    }
-    async function compartilharReciboMensalidade(item: Lancamento) {
-      const mesReferencia = obterMesPorExtenso(item.dataIso);
-      const textoRecibo = montarTextoRecibo({
-        nomeIrmao: item.descricao,
-        mesReferencia,
-        dataPagamento: item.dataBr,
-        valor: item.valor,
-      });
+  const linhasLancamentos = lancamentosFiltrados.map(
+    (item) =>
+      `- ${item.dataBr} | ${item.tipo === 'entrada' ? 'ENTRADA' : 'SAÍDA'} | ${item.categoria} | ${item.descricao}: ${item.tipo === 'entrada' ? '+' : '-'}${formatarMoeda(item.valor)}${item.comprovante ? ' [Comprovante]' : ''}`
+  );
 
-      try {
-        await Share.share({
-          title: `Recibo Mensalidade - ${item.descricao}`,
-          message: textoRecibo,
-        });
-      } catch {
-        Alert.alert('Erro', 'Não foi possível gerar ou partilhar o recibo.');
-      }
-    }
+  const textoRelatorio = [
+    'TESOURARIA FILHOS DE ADONIA 2928',
+    'PRESTAÇÃO DE CONTAS',
+    `Período: ${periodoTexto || 'Todos os registos'}`,
+    `Filtro de tipo: ${filtroTipo.toUpperCase()}`,
+    '',
+    `Receita Inicial: ${formatarMoeda(receitaInicial)}`,
+    `Total Entradas: + ${formatarMoeda(totais.entradas)}`,
+    `Total Saídas: - ${formatarMoeda(totais.saidas)}`,
+    `Saldo: ${formatarMoeda(totais.saldo)}`,
+    '',
+    'RESUMO POR CATEGORIA:',
+    ...linhasCategorias,
+    '',
+    `LANÇAMENTOS (${lancamentosFiltrados.length}):`,
+    ...(linhasLancamentos.length > 0
+      ? linhasLancamentos
+      : ['Nenhum lançamento no período.']),
+  ].join('\n');
 
-    const categoriasAtuais =
-      tipo === 'entrada' ? CATEGORIAS_ENTRADA : CATEGORIAS_SAIDA;
+  try {
+    await Share.share({
+      title: 'Prestação de Contas - Tesouraria Filhos de Adonia 2928',
+      message: textoRelatorio,
+    });
+  } catch {
+    Alert.alert('Erro', 'Não foi possível partilhar a prestação de contas.');
+  }
+}
 
-    return (
-      <SafeAreaView style={styles.container}>
-        <KeyboardAvoidingView
-          style={styles.container}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <ScrollView
-    ref={scrollRef}
-    contentContainerStyle={styles.scrollContent}
-    keyboardShouldPersistTaps="handled"
-  >
-    <Text style={styles.tituloApp}>Tesouraria Filhos de Adonia 2928</Text>
+async function compartilharReciboMensalidade(item: Lancamento) {
+  const mesReferencia = obterMesPorExtenso(item.dataIso);
+  const textoRecibo = montarTextoRecibo({
+    nomeIrmao: item.descricao,
+    mesReferencia,
+    dataPagamento: item.dataBr,
+    valor: item.valor,
+  });
 
-            <View style={styles.barraAcesso}>
-              <Text style={styles.textoModo}>
-                {isTesoureiro
-                  ? `Tesoureiro: ${emailSessao}`
-                  : 'Modo: Apenas visualização'}
-              </Text>
+  try {
+    await Share.share({
+      title: `Recibo Mensalidade - ${item.descricao}`,
+      message: textoRecibo,
+    });
+  } catch {
+    Alert.alert('Erro', 'Não foi possível gerar ou partilhar o recibo.');
+  }
+}
 
-              {podeEditar ? (
-                <TouchableOpacity
-                  style={styles.botaoModoSair}
-                  onPress={terminarSessao}
-                >
-                  <Text style={styles.textoModoBotao}>Sair</Text>
-                </TouchableOpacity>
-              ) : (
-                <TouchableOpacity
-                  style={styles.botaoModoEntrar}
-                  onPress={() => setMostrarLogin(!mostrarLogin)}
-                >
-                  <Text style={styles.textoModoBotao}>Login Tesoureiro</Text>
-                </TouchableOpacity>
-              )}
-            </View>
+        const categoriasAtuais =
+          tipo === 'entrada' ? CATEGORIAS_ENTRADA : CATEGORIAS_SAIDA;
 
-            {mostrarLogin && !podeEditar && (
-              <View style={styles.card}>
-                <Text style={styles.secaoTitulo}>Acesso do Tesoureiro</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="E-mail"
-                  placeholderTextColor="#64748B"
-                  autoCapitalize="none"
-                  keyboardType="email-address"
-                  value={emailLogin}
-                  onChangeText={setEmailLogin}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Palavra-passe"
-                  placeholderTextColor="#64748B"
-                  secureTextEntry
-                  value={senhaLogin}
-                  onChangeText={setSenhaLogin}
-                />
-                <TouchableOpacity
-                  style={styles.botaoRegistrar}
-                  onPress={entrarComoTesoureiro}
-                  disabled={aAutenticar}
-                >
-                  <Text style={styles.textoBotaoBranco}>
-                    {aAutenticar ? 'A entrar...' : 'Entrar'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            <TouchableOpacity
-              style={styles.botaoRelatorio}
-              onPress={compartilharPrestacaoContas}
+        return (
+          <SafeAreaView style={styles.container}>
+            <KeyboardAvoidingView
+              style={styles.container}
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             >
-              <Text style={styles.textoBotaoBranco}>
-                Partilhar Prestação de Contas
-              </Text>
-            </TouchableOpacity>
+              <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Text style={styles.tituloApp}>Tesouraria Filhos de Adonia 2928</Text>
 
-            <TouchableOpacity
-              style={[
-                styles.botaoRelatorio,
-                controleMensalidade.atrasados.length > 0 &&
-                  styles.abaAtrasadosAtiva,
-              ]}
-              onPress={() => setMostrarModalAtrasados(true)}
-            >
-              <Text style={styles.textoBotaoBranco}>
-                Ver Atrasados ({controleMensalidade.atrasados.length})
-              </Text>
-            </TouchableOpacity>
-              <TouchableOpacity
-            style={styles.botaoTutorialAcesso}
-            onPress={abrirTutorialManual}
-          >
-            <Text style={styles.textoBotaoBranco}>
-              Tutorial e Dúvidas do Tesoureiro
-            </Text>
-          </TouchableOpacity>
-            <View style={styles.card}>
-              <View style={styles.linhaEntre}>
-                <View>
-                  <Text style={styles.labelSecundario}>
-                    {temFiltroData || filtroTipo !== 'todos'
-                      ? 'Saldo do Período Filtrado'
-                      : aCarregar
-                        ? 'A sincronizar com a nuvem...'
-                        : 'Saldo Atual em Caixa'}
+                <View style={styles.barraAcesso}>
+                  <Text style={styles.textoModo}>
+                    {isTesoureiro
+                      ? `Tesoureiro: ${emailSessao}`
+                      : 'Modo: Apenas visualização'}
                   </Text>
-                  <Text style={styles.receitaInicialLabel}>
-                    Receita inicial: {formatarMoeda(receitaInicial)}
-                  </Text>
-                </View>
 
-                {podeEditar && (
-                  <TouchableOpacity
-                    style={styles.botaoReceitaInicial}
-                    onPress={() => {
-                      setReceitaInicialTexto(
-                        receitaInicial.toFixed(2).replace('.', ',')
-                      );
-                      setEditandoReceitaInicial(!editandoReceitaInicial);
-                    }}
-                  >
-                    <Text style={styles.botaoReceitaInicialTexto}>
-                      Receita Inicial
-                    </Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-
-              {isTesoureiro && editandoReceitaInicial && (
-                <View style={styles.boxReceitaInicial}>
-                  <TextInput
-                    style={[styles.input, { flex: 1 }]}
-                    placeholder="Ex.: 1500,00"
-                    placeholderTextColor="#64748B"
-                    keyboardType="decimal-pad"
-                    value={receitaInicialTexto}
-                    onChangeText={setReceitaInicialTexto}
-                  />
-                  <TouchableOpacity
-                    style={styles.botaoSalvarPequeno}
-                    onPress={salvarReceitaInicial}
-                  >
-                    <Text style={styles.textoBotaoBranco}>Guardar</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              <Text
-                style={[
-                  styles.valorSaldo,
-                  { color: totais.saldo >= 0 ? '#22C55E' : '#EF4444' },
-                ]}
-              >
-                {formatarMoeda(totais.saldo)}
-              </Text>
-
-              <View style={styles.linhaTotais}>
-                <View style={styles.boxTotal}>
-                  <Text style={styles.labelSecundario}>Entradas</Text>
-                  <Text style={styles.textoEntrada}>
-                    + {formatarMoeda(totais.entradas)}
-                  </Text>
-                </View>
-                <View style={styles.boxTotal}>
-                  <Text style={styles.labelSecundario}>Saídas</Text>
-                  <Text style={styles.textoSaida}>
-                    - {formatarMoeda(totais.saidas)}
-                  </Text>
-                </View>
-              </View>
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.secaoTitulo}>Resumo por Categoria</Text>
-              <View style={styles.gridCategorias}>
-                {TODAS_CATEGORIAS.map((cat) => {
-                  const isEntrada = CATEGORIAS_ENTRADA.includes(
-                    cat as (typeof CATEGORIAS_ENTRADA)[number]
-                  );
-                  return (
-                    <View key={cat} style={styles.boxCategoriaResumo}>
-                      <Text style={styles.nomeCategoriaResumo}>{cat}</Text>
-                      <Text
-                        style={[
-                          styles.valorCategoriaResumo,
-                          isEntrada ? styles.textoEntrada : styles.textoSaida,
-                        ]}
-                      >
-                        {formatarMoeda(totais.porCategoria[cat] || 0)}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-
-            {isTesoureiro && (
-              <View style={styles.card}>
-                <View style={styles.linhaEntre}>
-                  <Text style={styles.secaoTitulo}>
-                    {editandoId ? 'A editar lançamento' : 'Novo Lançamento'}
-                  </Text>
-                  {editandoId && (
-                    <TouchableOpacity onPress={limparFormulario}>
-                      <Text style={styles.removerTexto}>Cancelar edição</Text>
+                  {emailSessao ? (
+                    <TouchableOpacity
+                      style={styles.botaoModoSair}
+                      onPress={terminarSessao}
+                    >
+                      <Text style={styles.textoModoBotao}>Sair</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      style={styles.botaoModoEntrar}
+                      onPress={() => setMostrarLogin(!mostrarLogin)}
+                    >
+                      <Text style={styles.textoModoBotao}>Login Tesoureiro</Text>
                     </TouchableOpacity>
                   )}
                 </View>
 
-                <View style={styles.linhaBotoesTipo}>
-                  <TouchableOpacity
-                    style={[
-                      styles.botaoTipo,
-                      tipo === 'entrada' && styles.botaoEntradaAtivo,
-                    ]}
-                    onPress={() => selecionarTipo('entrada')}
-                  >
-                    <Text style={styles.textoBotaoBranco}>+ Entrada</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[
-                      styles.botaoTipo,
-                      tipo === 'saida' && styles.botaoSaidaAtivo,
-                    ]}
-                    onPress={() => selecionarTipo('saida')}
-                  >
-                    <Text style={styles.textoBotaoBranco}>- Saída</Text>
-                  </TouchableOpacity>
-                </View>
-
-                <View style={styles.categoriasContainer}>
-                  {categoriasAtuais.map((cat) => {
-                    const selecionada = categoria === cat;
-                    return (
-                      <TouchableOpacity
-                        key={cat}
-                        style={[
-                          styles.chipCategoria,
-                          selecionada &&
-                            (tipo === 'entrada'
-                              ? styles.chipEntradaAtivo
-                              : styles.chipSaidaAtivo),
-                        ]}
-                        onPress={() => selecionarCategoria(cat)}
-                      >
-                        <Text
-                          style={[
-                            styles.chipTexto,
-                            selecionada && styles.chipTextoAtivo,
-                          ]}
-                        >
-                          {cat}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-
-              {categoria === 'MENSALIDADE' && (
-                <View style={styles.boxMembrosMensalidade}>
-                  <View style={styles.filtroTipoRow}>
+                {mostrarLogin && !podeEditar && (
+                  <View style={styles.card}>
+                    <Text style={styles.secaoTitulo}>Acesso do Tesoureiro</Text>
+                    <TextInput
+                      style={styles.input}
+                      placeholder="E-mail"
+                      placeholderTextColor="#64748B"
+                      autoCapitalize="none"
+                      keyboardType="email-address"
+                      value={emailLogin}
+                      onChangeText={setEmailLogin}
+                    />
+                    <TextInput
+                      style={styles.input}
+                      placeholder="Palavra-passe"
+                      placeholderTextColor="#64748B"
+                      secureTextEntry
+                      value={senhaLogin}
+                      onChangeText={setSenhaLogin}
+                    />
                     <TouchableOpacity
-                      style={[
-                        styles.filtroTipoBtn,
-                        abaMensalidade === 'cadastro' &&
-                          styles.filtroTipoBtnAtivo,
-                      ]}
-                      onPress={() => setAbaMensalidade('cadastro')}
+                      style={styles.botaoRegistrar}
+                      onPress={entrarComoTesoureiro}
+                      disabled={aAutenticar}
                     >
-                      <Text style={styles.filtroTipoTexto}>
-                        Pagadores ({membrosMensalidade.length})
-                      </Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[
-                        styles.filtroTipoBtn,
-                        abaMensalidade === 'status_mes' &&
-                          styles.filtroTipoBtnAtivo,
-                      ]}
-                      onPress={() => setAbaMensalidade('status_mes')}
-                    >
-                      <Text style={styles.filtroTipoTexto}>
-                        Quem Pagou ({controleMensalidade.pagosNoMes.length}/
-                        {membrosMensalidade.length})
-                      </Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[
-                        styles.filtroTipoBtn,
-                        abaMensalidade === 'atrasados' &&
-                          styles.abaAtrasadosAtiva,
-                      ]}
-                      onPress={() => setAbaMensalidade('atrasados')}
-                    >
-                      <Text style={styles.filtroTipoTexto}>
-                        Atrasados ({controleMensalidade.atrasados.length})
+                      <Text style={styles.textoBotaoBranco}>
+                        {aAutenticar ? 'A entrar...' : 'Entrar'}
                       </Text>
                     </TouchableOpacity>
                   </View>
+                )}
 
-                  {abaMensalidade === 'cadastro' && (
-                    <>
-                      <Text style={styles.labelAnexo}>
-                        Cadastro de Pagadores (Mensalidade Fixa: R$ 130,00)
+                <TouchableOpacity
+                  style={styles.botaoRelatorio}
+                  onPress={compartilharPrestacaoContas}
+                >
+                  <Text style={styles.textoBotaoBranco}>
+                    Partilhar Prestação de Contas
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.botaoRelatorio,
+                    controleMensalidade.atrasados.length > 0 &&
+                      styles.abaAtrasadosAtiva,
+                  ]}
+                  onPress={() => setMostrarModalAtrasados(true)}
+                >
+                  <Text style={styles.textoBotaoBranco}>
+                    Ver Atrasados ({controleMensalidade.atrasados.length})
+                  </Text>
+                </TouchableOpacity>
+                  <TouchableOpacity
+                style={styles.botaoTutorialAcesso}
+                onPress={abrirTutorialManual}
+              >
+                <Text style={styles.textoBotaoBranco}>
+                  Tutorial e Dúvidas do Tesoureiro
+                </Text>
+              </TouchableOpacity>
+                <View style={styles.card}>
+                  <View style={styles.linhaEntre}>
+                    <View>
+                      <Text style={styles.labelSecundario}>
+                        {temFiltroData || filtroTipo !== 'todos'
+                          ? 'Saldo do Período Filtrado'
+                          : aCarregar
+                            ? 'A sincronizar com a nuvem...'
+                            : 'Saldo Atual em Caixa'}
                       </Text>
+                      <Text style={styles.receitaInicialLabel}>
+                        Receita inicial: {formatarMoeda(receitaInicial)}
+                      </Text>
+                    </View>
 
-                      <View style={styles.linhaReceitaInicial}>
-                        <TextInput
-                        ref={inputMembroRef} 
-                          style={[styles.input, { flex: 1 }]}
-                          placeholder={
-                            indiceEditandoMembro !== null
-                              ? 'Editar nome selecionado...'
-                              : 'Nome do membro pagador'
-                          }
-                          placeholderTextColor="#64748B"
-                          value={novoNomeMembro}
-                          onChangeText={setNovoNomeMembro}
-                        />
-                        <TouchableOpacity
-                          style={styles.botaoSalvarPequeno}
-                          onPress={adicionarOuAtualizarMembro}
-                        >
-                          <Text style={styles.textoBotaoBranco}>
-                            {indiceEditandoMembro !== null
-                              ? 'Salvar'
-                              : 'Adicionar'}
-                          </Text>
-                        </TouchableOpacity>
-                        {indiceEditandoMembro !== null && (
-                          <TouchableOpacity
-                            style={styles.botaoCancelarMembro}
-                            onPress={cancelarEdicaoMembro}
-                          >
-                            <Text style={styles.textoBotaoBranco}>X</Text>
-                          </TouchableOpacity>
-                        )}
-                      </View>
-
-                      {membrosMensalidade.length === 0 ? (
-                        <Text style={styles.itemData}>
-                          Nenhum nome cadastrado ainda. Adicione acima para criar o
-                          banco de pagadores.
+                    {isTesoureiro && (
+                      <TouchableOpacity
+                        style={styles.botaoReceitaInicial}
+                        onPress={() => {
+                          setReceitaInicialTexto(
+                            receitaInicial.toFixed(2).replace('.', ',')
+                          );
+                          setEditandoReceitaInicial(!editandoReceitaInicial);
+                        }}
+                      >
+                        <Text style={styles.botaoReceitaInicialTexto}>
+                          Receita Inicial
                         </Text>
-                      ) : (
-                        <View style={styles.listaMembrosWrap}>
-                          {membrosMensalidade.map((nome, index) => {
-                            const ativo = membroSelecionado === nome;
-                            return (
-                              <View
-                                key={`${nome}-${index}`}
-                                style={[
-                                  styles.itemMembroChip,
-                                  ativo && styles.itemMembroChipAtivo,
-                                ]}
-                              >
-                                <TouchableOpacity
-                                  onPress={() => selecionarMembroMensalidade(nome)}
-                                >
-                                  <Text
-                                    style={[
-                                      styles.nomeMembroTexto,
-                                      ativo && styles.chipTextoAtivo,
-                                    ]}
-                                  >
-                                    {nome}
-                                  </Text>
-                                </TouchableOpacity>
+                      </TouchableOpacity>
+                    )}
+                  </View>
 
-                                <TouchableOpacity
-                                  onPress={() => prepararEdicaoMembro(index)}
-                                  hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                                >
-                                  <Text style={styles.acaoMembroEditar}>
-                                    Editar
-                                  </Text>
-                                </TouchableOpacity>
-
-                                <TouchableOpacity
-                                  onPress={() => excluirMembro(index)}
-                                >
-                                  <Text style={styles.removerTexto}>Excluir</Text>
-                                </TouchableOpacity>
-                              </View>
-                            );
-                          })}
-                        </View>
-                      )}
-                    </>
+                  {isTesoureiro && editandoReceitaInicial && (
+                    <View style={styles.boxReceitaInicial}>
+                      <TextInput
+                        style={[styles.input, { flex: 1 }]}
+                        placeholder="Ex.: 1500,00"
+                        placeholderTextColor="#64748B"
+                        keyboardType="decimal-pad"
+                        value={receitaInicialTexto}
+                        onChangeText={setReceitaInicialTexto}
+                      />
+                      <TouchableOpacity
+                        style={styles.botaoSalvarPequeno}
+                        onPress={salvarReceitaInicial}
+                      >
+                        <Text style={styles.textoBotaoBranco}>Guardar</Text>
+                      </TouchableOpacity>
+                    </View>
                   )}
 
-                  {abaMensalidade === 'status_mes' && (
-                    <View style={{ gap: 8 }}>
-                      <View style={styles.linhaEntre}>
-                        <Text style={styles.labelAnexo}>
-                          Mês de referência: {formatarMesAnoLabel(mesRefMensalidade)}
-                        </Text>
-                        <TextInput
-                          style={[
-                            styles.input,
-                            { width: 95, paddingVertical: 6, textAlign: 'center' },
-                          ]}
-                          placeholder="AAAA-MM"
-                          placeholderTextColor="#64748B"
-                          maxLength={7}
-                          value={mesRefMensalidade}
-                          onChangeText={setMesRefMensalidade}
-                        />
-                      </View>
+                  <Text
+                    style={[
+                      styles.valorSaldo,
+                      { color: totais.saldo >= 0 ? '#22C55E' : '#EF4444' },
+                    ]}
+                  >
+                    {formatarMoeda(totais.saldo)}
+                  </Text>
 
-                        {membrosMensalidade.length === 0 ? (
-                          <Text style={styles.itemData}>
-                            Cadastre os membros na aba &quot;Pagadores&quot; primeiro.
+                  <View style={styles.linhaTotais}>
+                    <View style={styles.boxTotal}>
+                      <Text style={styles.labelSecundario}>Entradas</Text>
+                      <Text style={styles.textoEntrada}>
+                        + {formatarMoeda(totais.entradas)}
+                      </Text>
+                    </View>
+                    <View style={styles.boxTotal}>
+                      <Text style={styles.labelSecundario}>Saídas</Text>
+                      <Text style={styles.textoSaida}>
+                        - {formatarMoeda(totais.saidas)}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                <View style={styles.card}>
+                  <Text style={styles.secaoTitulo}>Resumo por Categoria</Text>
+                  <View style={styles.gridCategorias}>
+                    {TODAS_CATEGORIAS.map((cat) => {
+                      const isEntrada = CATEGORIAS_ENTRADA.includes(
+                        cat as (typeof CATEGORIAS_ENTRADA)[number]
+                      );
+                      return (
+                        <View key={cat} style={styles.boxCategoriaResumo}>
+                          <Text style={styles.nomeCategoriaResumo}>{cat}</Text>
+                          <Text
+                            style={[
+                              styles.valorCategoriaResumo,
+                              isEntrada ? styles.textoEntrada : styles.textoSaida,
+                            ]}
+                          >
+                            {formatarMoeda(totais.porCategoria[cat] || 0)}
                           </Text>
-                        ) : (
-                          <>
-                            <Text style={styles.textoEntrada}>
-                              Pagos ({controleMensalidade.pagosNoMes.length})
-                            </Text>
-                            {controleMensalidade.pagosNoMes.length === 0 ? (
-                              <Text style={styles.itemData}>
-                                Nenhum pagamento registado neste mês.
-                              </Text>
-                            ) : (
-                              controleMensalidade.pagosNoMes.map((p) => (
-                                <View key={p.nome} style={styles.linhaStatusMembro}>
-                                  <Text style={styles.nomeMembroTexto}>
-                                    {p.nome}
-                                  </Text>
-                                  <Text style={styles.textoEntrada}>
-                                    {formatarMoeda(p.valor)} • {p.dataBr}
-                                  </Text>
-                                </View>
-                              ))
-                            )}
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
 
-                            <Text style={styles.textoSaida}>
-                              Não Pagaram ({controleMensalidade.naoPagosNoMes.length})
+                {isTesoureiro && (
+                  <View style={styles.card}>
+                    <View style={styles.linhaEntre}>
+                      <Text style={styles.secaoTitulo}>
+                        {editandoId ? 'A editar lançamento' : 'Novo Lançamento'}
+                      </Text>
+                      {editandoId && (
+                        <TouchableOpacity onPress={limparFormulario}>
+                          <Text style={styles.removerTexto}>Cancelar edição</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+
+                    <View style={styles.linhaBotoesTipo}>
+                      <TouchableOpacity
+                        style={[
+                          styles.botaoTipo,
+                          tipo === 'entrada' && styles.botaoEntradaAtivo,
+                        ]}
+                        onPress={() => selecionarTipo('entrada')}
+                      >
+                        <Text style={styles.textoBotaoBranco}>+ Entrada</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.botaoTipo,
+                          tipo === 'saida' && styles.botaoSaidaAtivo,
+                        ]}
+                        onPress={() => selecionarTipo('saida')}
+                      >
+                        <Text style={styles.textoBotaoBranco}>- Saída</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    <View style={styles.categoriasContainer}>
+                      {categoriasAtuais.map((cat) => {
+                        const selecionada = categoria === cat;
+                        return (
+                          <TouchableOpacity
+                            key={cat}
+                            style={[
+                              styles.chipCategoria,
+                              selecionada &&
+                                (tipo === 'entrada'
+                                  ? styles.chipEntradaAtivo
+                                  : styles.chipSaidaAtivo),
+                            ]}
+                            onPress={() => selecionarCategoria(cat)}
+                          >
+                            <Text
+                              style={[
+                                styles.chipTexto,
+                                selecionada && styles.chipTextoAtivo,
+                              ]}
+                            >
+                              {cat}
                             </Text>
-                            {controleMensalidade.naoPagosNoMes.length === 0 ? (
-                              <Text style={styles.itemData}>
-                                Todos os membros pagaram este mês!
-                              </Text>
-                            ) : (
-                              controleMensalidade.naoPagosNoMes.map((nome) => (
-                                <View key={nome} style={styles.linhaStatusMembro}>
-                                  <Text style={styles.nomeMembroTexto}>{nome}</Text>
-                                  <TouchableOpacity
-                                    style={styles.botaoDarBaixa}
-                                    onPress={() =>
-                                      preencherLancamentoMensalidadePendente(
-                                        nome,
-                                        mesRefMensalidade
-                                      )
-                                    }
-                                  >
-                                    <Text style={styles.textoModoBotao}>
-                                      Lançar R$ 130
-                                    </Text>
-                                  </TouchableOpacity>
-                                </View>
-                              ))
-                            )}
-                          </>
-                        )}
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+
+                  {categoria === 'MENSALIDADE' && (
+                    <View style={styles.boxMembrosMensalidade}>
+                      <View style={styles.filtroTipoRow}>
+                        <TouchableOpacity
+                          style={[
+                            styles.filtroTipoBtn,
+                            abaMensalidade === 'cadastro' &&
+                              styles.filtroTipoBtnAtivo,
+                          ]}
+                          onPress={() => setAbaMensalidade('cadastro')}
+                        >
+                          <Text style={styles.filtroTipoTexto}>
+                            Pagadores ({membrosMensalidade.length})
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[
+                            styles.filtroTipoBtn,
+                            abaMensalidade === 'status_mes' &&
+                              styles.filtroTipoBtnAtivo,
+                          ]}
+                          onPress={() => setAbaMensalidade('status_mes')}
+                        >
+                          <Text style={styles.filtroTipoTexto}>
+                            Quem Pagou ({controleMensalidade.pagosNoMes.length}/
+                            {membrosMensalidade.length})
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[
+                            styles.filtroTipoBtn,
+                            abaMensalidade === 'atrasados' &&
+                              styles.abaAtrasadosAtiva,
+                          ]}
+                          onPress={() => setAbaMensalidade('atrasados')}
+                        >
+                          <Text style={styles.filtroTipoTexto}>
+                            Atrasados ({controleMensalidade.atrasados.length})
+                          </Text>
+                        </TouchableOpacity>
                       </View>
-                    )}
 
-                    {abaMensalidade === 'atrasados' && (
-  <View style={{ gap: 8, width: '100%', alignSelf: 'stretch' }}>
-    <View style={styles.linhaEntre}>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={styles.labelAnexo}>
-          Inadimplentes (fechamento automático no último dia do mês)
-        </Text>
-        <Text style={styles.itemData}>
-          Total em aberto:{' '}
-          {formatarMoeda(controleMensalidade.totalEmAtrasoGeral)} - Valor
-          fixo: R$ 130,00/mês
-        </Text>
-      </View>
+                      {abaMensalidade === 'cadastro' && (
+                        <>
+                          <Text style={styles.labelAnexo}>
+                            Cadastro de Pagadores (Mensalidade Fixa: R$ 130,00)
+                          </Text>
 
-      {controleMensalidade.atrasados.length > 0 && (
-        <TouchableOpacity
-          style={styles.botaoPartilharAtrasados}
-          onPress={compartilharListaAtrasados}
-        >
-          <Text style={styles.textoModoBotao}>Partilhar</Text>
-        </TouchableOpacity>
-      )}
-    </View>
+                          <View style={styles.linhaReceitaInicial}>
+                            <TextInput
+                            ref={inputMembroRef} 
+                              style={[styles.input, { flex: 1 }]}
+                              placeholder={
+                                indiceEditandoMembro !== null
+                                  ? 'Editar nome selecionado...'
+                                  : 'Nome do membro pagador'
+                              }
+                              placeholderTextColor="#64748B"
+                              value={novoNomeMembro}
+                              onChangeText={setNovoNomeMembro}
+                            />
+                            <TouchableOpacity
+                              style={styles.botaoSalvarPequeno}
+                              onPress={adicionarOuAtualizarMembro}
+                            >
+                              <Text style={styles.textoBotaoBranco}>
+                                {indiceEditandoMembro !== null
+                                  ? 'Salvar'
+                                  : 'Adicionar'}
+                              </Text>
+                            </TouchableOpacity>
+                            {indiceEditandoMembro !== null && (
+                              <TouchableOpacity
+                                style={styles.botaoCancelarMembro}
+                                onPress={cancelarEdicaoMembro}
+                              >
+                                <Text style={styles.textoBotaoBranco}>X</Text>
+                              </TouchableOpacity>
+                            )}
+                          </View>
 
-    {isTesoureiro && (
-      <View style={styles.boxAdicionarAtrasado}>
+                          {membrosMensalidade.length === 0 ? (
+                            <Text style={styles.itemData}>
+                              Nenhum nome cadastrado ainda. Adicione acima para criar o
+                              banco de pagadores.
+                            </Text>
+                          ) : (
+                            <View style={styles.listaMembrosWrap}>
+                              {membrosMensalidade.map((nome, index) => {
+                                const ativo = membroSelecionado === nome;
+                                return (
+                                  <View
+                                    key={`${nome}-${index}`}
+                                    style={[
+                                      styles.itemMembroChip,
+                                      ativo && styles.itemMembroChipAtivo,
+                                    ]}
+                                  >
+                                    <TouchableOpacity
+                                      onPress={() => selecionarMembroMensalidade(nome)}
+                                    >
+                                      <Text
+                                        style={[
+                                          styles.nomeMembroTexto,
+                                          ativo && styles.chipTextoAtivo,
+                                        ]}
+                                      >
+                                        {nome}
+                                      </Text>
+                                    </TouchableOpacity>
+
+                                    <TouchableOpacity
+                                      onPress={() => prepararEdicaoMembro(index)}
+                                      hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                                    >
+                                      <Text style={styles.acaoMembroEditar}>
+                                        Editar
+                                      </Text>
+                                    </TouchableOpacity>
+
+                                    <TouchableOpacity
+                                      onPress={() => excluirMembro(index)}
+                                    >
+                                      <Text style={styles.removerTexto}>Excluir</Text>
+                                    </TouchableOpacity>
+                                  </View>
+                                );
+                              })}
+                            </View>
+                          )}
+                        </>
+                      )}
+
+                      {abaMensalidade === 'status_mes' && (
+                        <View style={{ gap: 8 }}>
+                          <View style={styles.linhaEntre}>
+                            <Text style={styles.labelAnexo}>
+                              Mês de referência: {formatarMesAnoLabel(mesRefMensalidade)}
+                            </Text>
+                            <TextInput
+                              style={[
+                                styles.input,
+                                { width: 95, paddingVertical: 6, textAlign: 'center' },
+                              ]}
+                              placeholder="AAAA-MM"
+                              placeholderTextColor="#64748B"
+                              maxLength={7}
+                              value={mesRefMensalidade}
+                              onChangeText={setMesRefMensalidade}
+                            />
+                          </View>
+
+                            {membrosMensalidade.length === 0 ? (
+                              <Text style={styles.itemData}>
+                                Cadastre os membros na aba &quot;Pagadores&quot; primeiro.
+                              </Text>
+                            ) : (
+                              <>
+                                <Text style={styles.textoEntrada}>
+                                  Pagos ({controleMensalidade.pagosNoMes.length})
+                                </Text>
+                                {controleMensalidade.pagosNoMes.length === 0 ? (
+                                  <Text style={styles.itemData}>
+                                    Nenhum pagamento registado neste mês.
+                                  </Text>
+                                ) : (
+                                  controleMensalidade.pagosNoMes.map((p) => (
+                                    <View key={p.nome} style={styles.linhaStatusMembro}>
+                                      <Text style={styles.nomeMembroTexto}>
+                                        {p.nome}
+                                      </Text>
+                                      <Text style={styles.textoEntrada}>
+                                        {formatarMoeda(p.valor)} • {p.dataBr}
+                                      </Text>
+                                    </View>
+                                  ))
+                                )}
+
+                                <Text style={styles.textoSaida}>
+                                  Não Pagaram ({controleMensalidade.naoPagosNoMes.length})
+                                </Text>
+                                {controleMensalidade.naoPagosNoMes.length === 0 ? (
+                                  <Text style={styles.itemData}>
+                                    Todos os membros pagaram este mês!
+                                  </Text>
+                                ) : (
+                                  controleMensalidade.naoPagosNoMes.map((nome) => (
+                                    <View key={nome} style={styles.linhaStatusMembro}>
+                                      <Text style={styles.nomeMembroTexto}>{nome}</Text>
+                                      <TouchableOpacity
+                                        style={styles.botaoDarBaixa}
+                                        onPress={() =>
+                                          preencherLancamentoMensalidadePendente(
+                                            nome,
+                                            mesRefMensalidade
+                                          )
+                                        }
+                                      >
+                                        <Text style={styles.textoModoBotao}>
+                                          Lançar R$ 130
+                                        </Text>
+                                      </TouchableOpacity>
+                                    </View>
+                                  ))
+                                )}
+                              </>
+                            )}
+                          </View>
+                        )}
+
+                        {abaMensalidade === 'atrasados' && (
+      <View style={{ gap: 8, width: '100%', alignSelf: 'stretch' }}>
         <View style={styles.linhaEntre}>
-          <Text style={styles.labelAnexo}>Adicionar Membro em Atraso</Text>
-          {membrosMensalidade.length > 0 && (
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.labelAnexo}>
+              Inadimplentes (fechamento automático no último dia do mês)
+            </Text>
+            <Text style={styles.itemData}>
+              Total em aberto:{' '}
+              {formatarMoeda(controleMensalidade.totalEmAtrasoGeral)} - Valor
+              fixo: R$ 130,00/mês
+            </Text>
+          </View>
+
+          {controleMensalidade.atrasados.length > 0 && (
             <TouchableOpacity
-              onPress={() =>
-                setMostrarSeletorPagadoresAtraso(!mostrarSeletorPagadoresAtraso)
-              }
+              style={styles.botaoPartilharAtrasados}
+              onPress={compartilharListaAtrasados}
             >
-              <Text style={styles.acaoMembroEditar}>
-                {mostrarSeletorPagadoresAtraso
-                  ? 'Esconder pagadores'
-                  : 'Escolher da lista'}
-              </Text>
+              <Text style={styles.textoModoBotao}>Partilhar</Text>
             </TouchableOpacity>
           )}
         </View>
 
-        {mostrarSeletorPagadoresAtraso && membrosMensalidade.length > 0 && (
-          <View style={styles.listaMembrosWrap}>
-            {membrosMensalidade.map((nome, idx) => (
-              <TouchableOpacity
-                key={`${nome}-${idx}`}
-                style={styles.itemMembroChip}
-                onPress={() => {
-                  setMembroAtrasoNome(nome);
-                  setMostrarSeletorPagadoresAtraso(false);
-                }}
-              >
-                <Text style={styles.nomeMembroTexto}>{nome}</Text>
-              </TouchableOpacity>
-            ))}
+        {isTesoureiro && (
+          <View style={styles.boxAdicionarAtrasado}>
+            <View style={styles.linhaEntre}>
+              <Text style={styles.labelAnexo}>Adicionar Membro em Atraso</Text>
+              {membrosMensalidade.length > 0 && (
+                <TouchableOpacity
+                  onPress={() =>
+                    setMostrarSeletorPagadoresAtraso(!mostrarSeletorPagadoresAtraso)
+                  }
+                >
+                  <Text style={styles.acaoMembroEditar}>
+                    {mostrarSeletorPagadoresAtraso
+                      ? 'Esconder pagadores'
+                      : 'Escolher da lista'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {mostrarSeletorPagadoresAtraso && membrosMensalidade.length > 0 && (
+              <View style={styles.listaMembrosWrap}>
+                {membrosMensalidade.map((nome, idx) => (
+                  <TouchableOpacity
+                    key={`${nome}-${idx}`}
+                    style={styles.itemMembroChip}
+                    onPress={() => {
+                      setMembroAtrasoNome(nome);
+                      setMostrarSeletorPagadoresAtraso(false);
+                    }}
+                  >
+                    <Text style={styles.nomeMembroTexto}>{nome}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+
+            <TextInput
+              style={styles.input}
+              placeholder="Nome completo do membro em atraso"
+              placeholderTextColor="#64748B"
+              value={membroAtrasoNome}
+              onChangeText={setMembroAtrasoNome}
+            />
+
+            <View style={styles.linhaCampos}>
+              <TextInput
+                style={[styles.input, { flex: 1 }]}
+                placeholder="Meses em atraso (ex.: 2)"
+                placeholderTextColor="#64748B"
+                keyboardType="number-pad"
+                value={qtdMesesAtrasoInput}
+                onChangeText={setQtdMesesAtrasoInput}
+              />
+              <TextInput
+                style={[styles.input, { width: 120 }]}
+                placeholder="Mês ref. (AAAA-MM)"
+                placeholderTextColor="#64748B"
+                maxLength={7}
+                value={mesInicioAtrasoInput}
+                onChangeText={setMesInicioAtrasoInput}
+              />
+            </View>
+
+            <TouchableOpacity
+              style={styles.botaoRegistrar}
+              onPress={adicionarMembroAtrasado}
+            >
+              <Text style={styles.textoBotaoBranco}>
+                Adicionar à Lista de Atrasados
+              </Text>
+            </TouchableOpacity>
           </View>
         )}
 
-        <TextInput
-          style={styles.input}
-          placeholder="Nome completo do membro em atraso"
-          placeholderTextColor="#64748B"
-          value={membroAtrasoNome}
-          onChangeText={setMembroAtrasoNome}
-        />
-
-        <View style={styles.linhaCampos}>
-          <TextInput
-            style={[styles.input, { flex: 1 }]}
-            placeholder="Meses em atraso (ex.: 2)"
-            placeholderTextColor="#64748B"
-            keyboardType="number-pad"
-            value={qtdMesesAtrasoInput}
-            onChangeText={setQtdMesesAtrasoInput}
-          />
-          <TextInput
-            style={[styles.input, { width: 120 }]}
-            placeholder="Mês ref. (AAAA-MM)"
-            placeholderTextColor="#64748B"
-            maxLength={7}
-            value={mesInicioAtrasoInput}
-            onChangeText={setMesInicioAtrasoInput}
-          />
-        </View>
-
-        <TouchableOpacity
-          style={styles.botaoRegistrar}
-          onPress={adicionarMembroAtrasado}
-        >
-          <Text style={styles.textoBotaoBranco}>
-            Adicionar à Lista de Atrasados
+        {controleMensalidade.atrasados.length === 0 ? (
+          <Text style={styles.itemData}>
+            Nenhum membro com mensalidade atrasada até o momento.
           </Text>
-        </TouchableOpacity>
-      </View>
-    )}
+        ) : (
+          controleMensalidade.atrasados.map((item) => {
+            const ajusteMembro = ajustesAtrasoMembros[item.nome];
+            const editandoEsteMembro =
+              isTesoureiro && membroAjusteAberto === item.nome;
 
-    {controleMensalidade.atrasados.length === 0 ? (
-      <Text style={styles.itemData}>
-        Nenhum membro com mensalidade atrasada até o momento.
-      </Text>
-    ) : (
-      controleMensalidade.atrasados.map((item) => {
-        const ajusteMembro = ajustesAtrasoMembros[item.nome];
-        const editandoEsteMembro =
-          isTesoureiro && membroAjusteAberto === item.nome;
-
-        return (
-          <View key={item.nome} style={styles.cardAtrasadoItem}>
-            <View style={styles.linhaEntre}>
-              <Text style={styles.nomeMembroTexto}>{item.nome}</Text>
-              <Text style={styles.textoSaida}>
-                {formatarMoeda(item.valorDevido)}
-              </Text>
-            </View>
+            return (
+              <View key={item.nome} style={styles.cardAtrasadoItem}>
+                <View style={styles.linhaEntre}>
+                  <Text style={styles.nomeMembroTexto}>{item.nome}</Text>
+                  <Text style={styles.textoSaida}>
+                    {formatarMoeda(item.valorDevido)}
+                  </Text>
+                </View>
 
             <Text style={styles.itemData}>
               {item.quantidadeMeses} mês(es) em atraso:
