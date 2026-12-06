@@ -1083,7 +1083,7 @@ const mesAtual = obterMesAtualIso();
   }
 
   function iniciarEdicao(item: Lancamento) {
-    if (!podeEditar) return;
+  if (!isTesoureiro) return;
     setEditandoId(item.id);
     setTipo(item.tipo);
     setCategoria(item.categoria);
@@ -1102,14 +1102,14 @@ const mesAtual = obterMesAtualIso();
     scrollRef.current?.scrollTo({ y: 0, animated: true });
   }
 
-  async function salvarReceitaInicial() {
-    if (!podeEditar) {
-      Alert.alert(
-        'Modo de apenas leitura',
-        'Inicia sessão como tesoureiro para alterar a receita inicial.'
-      );
-      return;
-    }
+ async function salvarReceitaInicial() {
+  if (!isTesoureiro) {
+    Alert.alert(
+      'Modo de apenas leitura',
+      'Inicia sessão como tesoureiro para alterar a receita inicial.'
+    );
+    return;
+  }
 
     const valor = parseValorPtBr(receitaInicialTexto);
     if (Number.isNaN(valor) || valor < 0) {
@@ -1133,7 +1133,7 @@ const mesAtual = obterMesAtualIso();
   }
 
   async function tirarFotoComprovante() {
-    if (!podeEditar) return;
+  if (!isTesoureiro) return;
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) {
       Alert.alert('Permissão negada', 'Autoriza o uso da câmara para fotografar.');
@@ -1152,7 +1152,7 @@ const mesAtual = obterMesAtualIso();
     }
 
     async function escolherImagemComprovante() {
-      if (!podeEditar) return;
+  if (!isTesoureiro) return;
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
         Alert.alert(
@@ -1178,7 +1178,7 @@ const mesAtual = obterMesAtualIso();
     }
 
     async function escolherArquivoComprovante() {
-      if (!podeEditar) return;
+  if (!isTesoureiro) return;
       const res = await DocumentPicker.getDocumentAsync({
         type: ['application/pdf', 'image/*'],
         copyToCacheDirectory: true,
@@ -1195,13 +1195,13 @@ const mesAtual = obterMesAtualIso();
     }
 
     async function registrarMovimento() {
-      if (!podeEditar) {
-        Alert.alert(
-          'Modo de apenas leitura',
-          'Inicia sessão como tesoureiro para registar ou editar lançamentos.'
-        );
-        return;
-      }
+  if (!isTesoureiro) {
+    Alert.alert(
+      'Modo de apenas leitura',
+      'Inicia sessão como tesoureiro para registar ou editar lançamentos.'
+    );
+    return;
+  }
 
       const valor = parseValorPtBr(valorTexto);
       const dataIso = brParaIso(dataTexto);
@@ -1294,7 +1294,7 @@ const mesAtual = obterMesAtualIso();
       }
     }
     function excluirLancamento(id: string) {
-      if (!podeEditar) return;
+  if (!isTesoureiro) return;
       Alert.alert('Apagar registo', 'Queres apagar este lançamento na nuvem?', [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -1615,7 +1615,7 @@ const mesAtual = obterMesAtualIso();
 
             <View style={styles.barraAcesso}>
               <Text style={styles.textoModo}>
-                {podeEditar
+                {isTesoureiro
                   ? `Tesoureiro: ${emailSessao}`
                   : 'Modo: Apenas visualização'}
               </Text>
@@ -1730,7 +1730,7 @@ const mesAtual = obterMesAtualIso();
                 )}
               </View>
 
-              {podeEditar && editandoReceitaInicial && (
+              {isTesoureiro && editandoReceitaInicial && (
                 <View style={styles.boxReceitaInicial}>
                   <TextInput
                     style={[styles.input, { flex: 1 }]}
@@ -1798,7 +1798,7 @@ const mesAtual = obterMesAtualIso();
               </View>
             </View>
 
-            {podeEditar && (
+            {isTesoureiro && (
               <View style={styles.card}>
                 <View style={styles.linhaEntre}>
                   <Text style={styles.secaoTitulo}>
@@ -2476,7 +2476,7 @@ const mesAtual = obterMesAtualIso();
                   <Text style={styles.itemData}>
                     {item.dataBr}
                     {item.comprovante ? ' • Comprovante anexado' : ''} •{' '}
-                    {podeEditar
+                    {isTesoureiro
                       ? 'Toque p/ ver ou editar • Segure p/ apagar'
                       : 'Toque p/ ver detalhes'}
                   </Text>
@@ -2579,7 +2579,7 @@ const mesAtual = obterMesAtualIso();
   )}
 
                     <View style={styles.linhaBotoesTipo}>
-                      {podeEditar && (
+                      {isTesoureiro && (
                         <TouchableOpacity
                           style={styles.botaoEditarModal}
                           onPress={() => iniciarEdicao(itemVisualizando)}
