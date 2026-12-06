@@ -522,12 +522,115 @@ const [mostrarModalTutorial, setMostrarModalTutorial] = useState(false);
       .catch(() => {});
   }, []);
 
+  async function carregarMembrosEAjustesNuvem() {
+    try {
+      const [membrosRes, ajustesRes] = await Promise.all([
+        supabase
+          .from('membros_mensalidade')
+          .select('nome, ordem')
+          .order('ordem', { ascending: true })
+          .order('id', { ascending: true }),
+        supabase
+          .from('ajustes_atraso_mensalidade')
+          .select('nome_membro, mes_inicio, meses_atraso_extras'),
+      ]);
+
+      if (!membrosRes.error && Array.isArray(membrosRes.data)) {
+        const nomes = membrosRes.data
+          .map((row) => row.nome)
+          .filter((n): n is string => typeof n === 'string' && n.trim().length > 0);
+        setMembrosMensalidade(nomes);
+        await AsyncStorage.setItem(STORAGE_KEY_MEMBROS, JSON.stringify(nomes));
+      }
+
+      if (!ajustesRes.error && Array.isArray(ajustesRes.data)) {
+        const mapaAjustes: Record<string, AjustesMembroMensalidade> = {};
+        for (const row of ajustesRes.data) {
+          if (row.nome_membro) {
+            mapaAjustes[row.nome_membro] = {
+              mesInicio: row.mes_inicio || undefined,
+              mesesAtrasoExtras: Number(row.meses_atraso_extras) || 0,
+            };
+          }
+        }
+        setAjustesAtrasoMembros(mapaAjustes);
+        await AsyncStorage.setItem(
+          STORAGE_AJUSTES_ATRASO,
+          JSON.stringify(mapaAjustes)
+        );
+      }
+    } catch {
+      // Mantém dados locais carregados do AsyncStorage em caso de falha de rede
+    }
+  }
+
+  async function sincronizarListaMembrosNuvem(novaLista: string[]) {
+    if (!isTesoureiro) return;
+
+    const { error: deleteError } = await supabase
+      .from('membros_mensalidade')
+      .delete()
+      .neq('nome', '');
+
+    if (deleteError) {
+      throw deleteError;
+    }
+
+    if (novaLista.length > 0) {
+      const registros = novaLista.map((nome, idx) => ({
+        nome,
+        ordem: idx,
+        atualizado_em: new Date().toISOString(),
+      }));
+
+      const { error: insertError } = await supabase
+        .from('membros_mensalidade')
+        .insert(registros);
+
+      if (insertError) {
+        throw insertError;
+      }
+    }
+  }
+
+  async function sincronizarAjusteMembroNuvem(
+    nomeMembro: string,
+    ajuste: AjustesMembroMensalidade
+  ) {
+    if (!isTesoureiro) return;
+
+    const { error } = await supabase
+      .from('ajustes_atraso_mensalidade')
+      .upsert({
+        nome_membro: nomeMembro,
+        mes_inicio: ajuste.mesInicio || null,
+        meses_atraso_extras: Math.max(0, Math.floor(ajuste.mesesAtrasoExtras || 0)),
+        atualizado_em: new Date().toISOString(),
+      });
+
+    if (error) {
+      throw error;
+    }
+  }
+
   async function salvarListaMembros(novaLista: string[]) {
+    if (!isTesoureiro) {
+      Alert.alert(
+        'Acesso restrito',
+        'Apenas o tesoureiro logado pode alterar a lista de pagadores.'
+      );
+      return;
+    }
+
     setMembrosMensalidade(novaLista);
     try {
       await AsyncStorage.setItem(STORAGE_KEY_MEMBROS, JSON.stringify(novaLista));
+      await sincronizarListaMembrosNuvem(novaLista);
     } catch {
-      Alert.alert('Aviso', 'Não foi possível salvar a lista de nomes no dispositivo.');
+      Alert.alert(
+        'Aviso',
+        'Lista salva no dispositivo, mas falhou ao sincronizar com a nuvem.'
+      );
     }
   }
 useEffect(() => {
@@ -564,12 +667,14 @@ async function salvarAjusteMembro(nomeMembro: string) {
 
     const extrasNum = Math.max(0, Math.floor(Number(mesesExtrasInput) || 0));
 
+  const novoAjuste: AjustesMembroMensalidade = {
+      mesInicio: validoMes ? mesLimpo : '2026-01',
+      mesesAtrasoExtras: extrasNum,
+    };
+
     const atualizado: Record<string, AjustesMembroMensalidade> = {
       ...ajustesAtrasoMembros,
-      [nomeMembro]: {
-        mesInicio: validoMes ? mesLimpo : '2026-01',
-        mesesAtrasoExtras: extrasNum,
-      },
+      [nomeMembro]: novoAjuste,
     };
 
     setAjustesAtrasoMembros(atualizado);
@@ -580,10 +685,13 @@ async function salvarAjusteMembro(nomeMembro: string) {
         STORAGE_AJUSTES_ATRASO,
         JSON.stringify(atualizado)
       );
+      await sincronizarAjusteMembroNuvem(nomeMembro, novoAjuste);
     } catch {
-      Alert.alert('Aviso', 'Ajuste aplicado na sessão, mas falhou ao salvar local.');
+      Alert.alert(
+        'Aviso',
+        'Ajuste salvo localmente, mas falhou ao sincronizar com a nuvem.'
+      );
     }
-  }
 
   function abrirAjusteMembro(nomeMembro: string) {
     if (!isTesoureiro) return;
@@ -632,12 +740,14 @@ async function salvarAjusteMembro(nomeMembro: string) {
     }
 
     const ajusteAnterior = ajustesAtrasoMembros[nomeFinal] || {};
+const novoAjuste: AjustesMembroMensalidade = {
+      mesInicio: ajusteAnterior.mesInicio || mesInicioValido,
+      mesesAtrasoExtras: qtdMeses,
+    };
+
     const atualizado: Record<string, AjustesMembroMensalidade> = {
       ...ajustesAtrasoMembros,
-      [nomeFinal]: {
-        mesInicio: ajusteAnterior.mesInicio || mesInicioValido,
-        mesesAtrasoExtras: qtdMeses,
-      },
+      [nomeFinal]: novoAjuste,
     };
 
     setAjustesAtrasoMembros(atualizado);
@@ -650,24 +760,26 @@ async function salvarAjusteMembro(nomeMembro: string) {
         STORAGE_AJUSTES_ATRASO,
         JSON.stringify(atualizado)
       );
+      await sincronizarAjusteMembroNuvem(nomeFinal, novoAjuste);
     } catch {
       Alert.alert(
         'Aviso',
         'Atraso aplicado na sessão, mas falhou ao guardar no dispositivo.'
       );
     }
-  }
 
   async function removerAtrasoMembro(nomeMembro: string) {
     if (!isTesoureiro) return;
 
     const mesAtual = obterMesAtualIso();
+    const novoAjuste: AjustesMembroMensalidade = {
+      mesInicio: mesAtual,
+      mesesAtrasoExtras: 0,
+    };
+
     const atualizado: Record<string, AjustesMembroMensalidade> = {
       ...ajustesAtrasoMembros,
-      [nomeMembro]: {
-        mesInicio: mesAtual,
-        mesesAtrasoExtras: 0,
-      },
+      [nomeMembro]: novoAjuste,
     };
 
     setAjustesAtrasoMembros(atualizado);
@@ -680,6 +792,7 @@ async function salvarAjusteMembro(nomeMembro: string) {
         STORAGE_AJUSTES_ATRASO,
         JSON.stringify(atualizado)
       );
+      await sincronizarAjusteMembroNuvem(nomeMembro, novoAjuste);
     } catch {
       Alert.alert('Aviso', 'Falhou ao guardar a remoção do atraso.');
     }
@@ -856,6 +969,7 @@ const mesAtual = obterMesAtualIso();
     );
 
     carregarDadosNuvem();
+    carregarMembrosEAjustesNuvem();
 
     const canal = supabase
       .channel('tesouraria_2928_realtime')
@@ -871,6 +985,20 @@ const mesAtual = obterMesAtualIso();
         { event: '*', schema: 'public', table: 'config_tesouraria' },
         () => {
           carregarDadosNuvem();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'membros_mensalidade' },
+        () => {
+          carregarMembrosEAjustesNuvem();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'ajustes_atraso_mensalidade' },
+        () => {
+          carregarMembrosEAjustesNuvem();
         }
       )
       .subscribe();
