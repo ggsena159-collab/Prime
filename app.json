@@ -13,9 +13,8 @@
     "android": {
       "package": "com.filhosdeadonai2928.tesouraria",
       "adaptiveIcon": {
-        "backgroundColor": "#0F172A",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
+        "backgroundColor": "#0F172A"
+              
       },
       "predictiveBackGestureEnabled": false
     },
