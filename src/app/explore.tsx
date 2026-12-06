@@ -197,7 +197,7 @@ export default function ExploreScreen() {
         <View style={styles.topoLinha}>
           <View>
             <Text style={styles.titulo}>Resumo Mensal</Text>
-            <Text style={styles.subtitulo}>Tesouraria Filho de Adonia 2928</Text>
+            <Text style={styles.subtitulo}>Tesouraria Filhos de Adonia 2928</Text>
           </View>
           <TouchableOpacity style={styles.botaoAtualizar} onPress={carregarResumo}>
             <Text style={styles.botaoTextoPequeno}>Atualizar</Text>
