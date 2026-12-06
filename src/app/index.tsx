@@ -692,7 +692,8 @@ async function salvarAjusteMembro(nomeMembro: string) {
         'Ajuste salvo localmente, mas falhou ao sincronizar com a nuvem.'
       );
     }
-
+  }
+    
   function abrirAjusteMembro(nomeMembro: string) {
     if (!isTesoureiro) return;
     const atual = ajustesAtrasoMembros[nomeMembro] || {};
@@ -767,7 +768,7 @@ const novoAjuste: AjustesMembroMensalidade = {
         'Atraso aplicado na sessão, mas falhou ao guardar no dispositivo.'
       );
     }
-
+  }
   async function removerAtrasoMembro(nomeMembro: string) {
     if (!isTesoureiro) return;
 
