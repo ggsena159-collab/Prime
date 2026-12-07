@@ -1540,6 +1540,7 @@ const mesAtual = obterMesAtualIso();
       membrosMensalidade,
       mesRefMensalidade,
       ajustesAtrasoMembros,
+      valoresMensalidadeMembro,
     ]);
 
 function preencherLancamentoMensalidadePendente(
@@ -1558,9 +1559,8 @@ function preencherLancamentoMensalidadePendente(
   setMembroSelecionado(nomeMembro);
   setDescricao(nomeMembro);
     const valorMensalidade = valoresMensalidadeMembro?.[nomeMembro] ?? 130;
-setValorTexto(valorMensalidade.toFixed(2).replace('.', ','));
-  setValorTexto('130,00');
-
+  setValorTexto(valorMensalidade.toFixed(2).replace('.', ','));
+  
   if (mesAnoIso) {
     const [anoHoje, mesHoje, diaHoje] = obterDataHojeIso().split('-');
     setDataTexto(`${diaHoje}/${mesHoje}/${anoHoje}`);
