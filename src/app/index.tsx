@@ -441,13 +441,13 @@ export default function HomeScreen() {
   const [indiceEditandoMembro, setIndiceEditandoMembro] = useState<number | null>(
     null
   );
-const [abaMensalidade, setAbaMensalidade] = useState<
+  const [abaMensalidade, setAbaMensalidade] = useState<
     'cadastro' | 'status_mes' | 'atrasados'
   >('cadastro');
   const [mesRefMensalidade, setMesRefMensalidade] = useState<string>(() =>
     obterDataHojeIso().slice(0, 7)
   );
-const [ajustesAtrasoMembros, setAjustesAtrasoMembros] = useState<
+  const [ajustesAtrasoMembros, setAjustesAtrasoMembros] = useState<
     Record<string, AjustesMembroMensalidade>
   >({});
   const [membroAjusteAberto, setMembroAjusteAberto] = useState<string | null>(
@@ -473,9 +473,13 @@ const [ajustesAtrasoMembros, setAjustesAtrasoMembros] = useState<
     mes: '',
     ano: '',
   });
-const [mostrarModalTutorial, setMostrarModalTutorial] = useState(false);
+  const [mostrarModalTutorial, setMostrarModalTutorial] = useState(false);
   const [passoTutorialAtual, setPassoTutorialAtual] = useState(0);
-
+  const [valoresMensalidadeMembro, setValoresMensalidadeMembro] = useState<
+  Record<string, number>
+>({});
+  const [membroValorAberto, setMembroValorAberto] = useState<string | null>(null);
+  const [valorMensalInput, setValorMensalInput] = useState<string>('');
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_TUTORIAL_VISTO)
       .then((visto) => {
@@ -486,6 +490,24 @@ const [mostrarModalTutorial, setMostrarModalTutorial] = useState(false);
       })
       .catch(() => {});
   }, []);
+  useEffect(() => {
+  AsyncStorage.getItem('@tesouraria_valores_mensalidade_membro')
+    .then((raw) => {
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        setValoresMensalidadeMembro(parsed);
+      }
+    })
+    .catch(() => {});
+}, []);
+
+  useEffect(() => {
+  AsyncStorage.setItem(
+    '@tesouraria_valores_mensalidade_membro',
+    JSON.stringify(valoresMensalidadeMembro)
+  ).catch(() => {});
+}, [valoresMensalidadeMembro]);
 
   async function concluirOuFecharTutorial() {
     setMostrarModalTutorial(false);
@@ -499,7 +521,37 @@ const [mostrarModalTutorial, setMostrarModalTutorial] = useState(false);
     setPassoTutorialAtual(0);
     setMostrarModalTutorial(true);
   }
+  function definirValorMensalidadeMembro(
+  nomeMembro: string,
+  novoValor: number | string | null | undefined
+) {
+  const chave = nomeMembro.trim();
+  if (!chave) return;
 
+  const numeroLimpo =
+    typeof novoValor === 'string'
+      ? Number(novoValor.replace(',', '.').trim())
+      : Number(novoValor);
+
+  const valorValido =
+    novoValor !== null &&
+    novoValor !== undefined &&
+    String(novoValor).trim() !== '' &&
+    Number.isFinite(numeroLimpo) &&
+    numeroLimpo > 0;
+
+  setValoresMensalidadeMembro((anterior) => {
+    const atualizado = { ...anterior };
+
+    if (!valorValido || numeroLimpo === 130) {
+      delete atualizado[chave];
+    } else {
+      atualizado[chave] = Math.round(numeroLimpo * 100) / 100;
+    }
+
+    return atualizado;
+  });
+}
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY_MEMBROS)
       .then((raw) => {
@@ -528,11 +580,13 @@ const [mostrarModalTutorial, setMostrarModalTutorial] = useState(false);
       ]);
 
       if (!membrosRes.error && Array.isArray(membrosRes.data)) {
-        const nomes = membrosRes.data
-          .map((row) => row.nome)
-          .filter((n): n is string => typeof n === 'string' && n.trim().length > 0);
-        setMembrosMensalidade(nomes);
-        await AsyncStorage.setItem(STORAGE_KEY_MEMBROS, JSON.stringify(nomes));
+      const nomes = membrosRes.data
+         .map((row) => row.nome)
+         .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+         .map((n) => n.trim())
+         .sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }));
+setMembrosMensalidade(nomes);
+await AsyncStorage.setItem(STORAGE_KEY_MEMBROS, JSON.stringify(nomes));
       }
 
       if (!ajustesRes.error && Array.isArray(ajustesRes.data)) {
@@ -558,7 +612,10 @@ const [mostrarModalTutorial, setMostrarModalTutorial] = useState(false);
 
   async function sincronizarListaMembrosNuvem(novaLista: string[]) {
     if (!isTesoureiro) return;
-
+    const listaOrdenada = [...novaLista]
+  .map((n) => n.trim())
+  .filter((n) => n.length > 0)
+  .sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }));
     const { data: existentes, error: selectError } = await supabase
   .from('membros_mensalidade')
   .select('nome');
@@ -569,7 +626,7 @@ if (selectError) {
 
 const nomesExistentes = (existentes ?? []).map((row) => row.nome);
 const nomesRemovidos = nomesExistentes.filter(
-  (nomeExistente) => !novaLista.includes(nomeExistente)
+  (nomeExistente) => !listaOrdenada.includes(nomeExistente)
 );
 
 if (nomesRemovidos.length > 0) {
@@ -583,8 +640,8 @@ if (nomesRemovidos.length > 0) {
   }
 }
 
-if (novaLista.length > 0) {
-  const registros = novaLista.map((nome, idx) => ({
+if (listaOrdenada.length > 0) {
+  const registros = listaOrdenada.map((nome, idx) => ({
     nome,
     ordem: idx,
     atualizado_em: new Date().toISOString(),
@@ -1453,13 +1510,14 @@ const mesAtual = obterMesAtualIso();
             Math.floor(Number(ajuste?.mesesAtrasoExtras) || 0)
           );
           const quantidadeMeses = mesesEmAtraso.length + extras;
+          const valorMensalMembro = valoresMensalidadeMembro[membro] ?? 130;
 
           return {
             nome: membro,
             mesesEmAtraso,
             mesesAtrasoExtras: extras,
             quantidadeMeses,
-            valorDevido: quantidadeMeses * VALOR_MENSALIDADE_PADRAO,
+            valorDevido: quantidadeMeses * valorMensalMembro,
           };
         })
         .filter((item) => item.quantidadeMeses > 0)
@@ -1499,6 +1557,8 @@ function preencherLancamentoMensalidadePendente(
   setCategoria('MENSALIDADE');
   setMembroSelecionado(nomeMembro);
   setDescricao(nomeMembro);
+    const valorMensalidade = valoresMensalidadeMembro?.[nomeMembro] ?? 130;
+setValorTexto(valorMensalidade.toFixed(2).replace('.', ','));
   setValorTexto('130,00');
 
   if (mesAnoIso) {
@@ -2043,9 +2103,12 @@ async function compartilharReciboMensalidade(item: Lancamento) {
                                 ) : (
                                   controleMensalidade.pagosNoMes.map((p) => (
                                     <View key={p.nome} style={styles.linhaStatusMembro}>
-                                      <Text style={styles.nomeMembroTexto}>
-                                        {p.nome}
-                                      </Text>
+                                      <Text
+                                       style={[styles.nomeMembroTexto, { flex: 1, flexShrink: 1, minWidth: 0, marginRight: 8 }]}
+  numberOfLines={2}
+>
+  {p.nome}
+                                    </Text>
                                       <Text style={styles.textoEntrada}>
                                         {formatarMoeda(p.valor)} • {p.dataBr}
                                       </Text>
@@ -2063,7 +2126,12 @@ async function compartilharReciboMensalidade(item: Lancamento) {
                                 ) : (
                                   controleMensalidade.naoPagosNoMes.map((nome) => (
                                     <View key={nome} style={styles.linhaStatusMembro}>
-                                      <Text style={styles.nomeMembroTexto}>{nome}</Text>
+                                      <Text
+  style={[styles.nomeMembroTexto, { flex: 1, flexShrink: 1, minWidth: 0, marginRight: 8 }]}
+  numberOfLines={2}
+>
+  {nome}
+</Text>
                                       <TouchableOpacity
                                         style={styles.botaoDarBaixa}
                                         onPress={() =>
@@ -2742,7 +2810,12 @@ async function compartilharReciboMensalidade(item: Lancamento) {
                     const ajusteMembro = ajustesAtrasoMembros[item.nome];
                     const editandoEsteMembro =
                       isTesoureiro && membroAjusteAberto === item.nome;
-
+                    const valorMensalAtual =
+                      valoresMensalidadeMembro[item.nome] ?? 130;
+                    const temValorPersonalizado =
+                      valoresMensalidadeMembro[item.nome] !== undefined;
+                    const editandoValorEsteMembro =
+                      isTesoureiro && membroValorAberto === item.nome;
                     return (
                       <View key={item.nome} style={styles.cardAtrasadoItem}>
                         <View style={styles.linhaEntre}>
@@ -2770,7 +2843,10 @@ async function compartilharReciboMensalidade(item: Lancamento) {
                             {formatarMesAnoLabel(ajusteMembro.mesInicio)}
                           </Text>
                         )}
-
+                        <Text style={styles.itemData}>
+                          Valor mensal: {formatarMoeda(valorMensalAtual)}
+                          {temValorPersonalizado ? ' (personalizado)' : ' (padrão)'}
+                        </Text>
                         {isTesoureiro && (
                           <View
                             style={{
@@ -2781,7 +2857,7 @@ async function compartilharReciboMensalidade(item: Lancamento) {
                             }}
                           >
                             {item.mesesEmAtraso[0] && (
-                              <TouchableOpacity
+                              <TouchableOpacity 
                                 style={styles.botaoDarBaixa}
                                 onPress={() =>
                                   preencherLancamentoMensalidadePendente(
@@ -2814,6 +2890,25 @@ async function compartilharReciboMensalidade(item: Lancamento) {
                             </TouchableOpacity>
 
                             <TouchableOpacity
+                              style={styles.botaoSecundarioPequeno}
+                              onPress={() => {
+                                if (editandoValorEsteMembro) {
+                                  setMembroValorAberto(null);
+                                } else {
+                                  setMembroAjusteAberto(null);
+                                  setMembroValorAberto(item.nome);
+                                  setValorMensalInput(String(valorMensalAtual));
+                                }
+                              }}
+                            >
+                              <Text style={styles.textoBotaoBranco}>
+                                {editandoValorEsteMembro
+                                  ? 'Fechar valor'
+                                  : 'Editar valor'}
+                              </Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
                               style={styles.botaoRemoverAtraso}
                               onPress={() => removerAtrasoMembro(item.nome)}
                             >
@@ -2823,7 +2918,64 @@ async function compartilharReciboMensalidade(item: Lancamento) {
                             </TouchableOpacity>
                           </View>
                         )}
+                        {editandoValorEsteMembro && (
+                          <View style={{ marginTop: 8, gap: 6 }}>
+                            <TextInput
+                              style={styles.input}
+                              placeholder="Ex.: 130 ou 150,00"
+                              placeholderTextColor="#64748B"
+                              keyboardType="decimal-pad"
+                              value={valorMensalInput}
+                              onChangeText={setValorMensalInput}
+                            />
+                            <View style={{ flexDirection: 'row', gap: 8 }}>
+                              <TouchableOpacity
+                                style={styles.botaoSalvarPequeno}
+                                onPress={async () => {
+                                  const normalizado = Number(
+                                    valorMensalInput
+                                      .replace(/\s+/g, '')
+                                      .replace(',', '.')
+                                  );
+                                  if (!Number.isFinite(normalizado) || normalizado <= 0) {
+                                    Alert.alert(
+                                      'Valor inválido',
+                                      'Digite um valor mensal maior que zero.'
+                                    );
+                                    return;
+                                  }
+                                  await definirValorMensalidadeMembro(
+                                    item.nome,
+                                    normalizado
+                                  );
+                                  setMembroValorAberto(null);
+                                }}
+                              >
+                                <Text style={styles.textoBotaoBranco}>
+                                  Salvar valor
+                                </Text>
+                              </TouchableOpacity>
 
+                              {temValorPersonalizado && (
+                                <TouchableOpacity
+                                  style={styles.botaoSecundarioPequeno}
+                                  onPress={async () => {
+                                    await definirValorMensalidadeMembro(
+                                      item.nome,
+                                      null
+                                    );
+                                    setMembroValorAberto(null);
+                                  }}
+                                >
+                                  <Text style={styles.textoBotaoBranco}>
+                                    Repor R$ 130
+                                  </Text>
+                                </TouchableOpacity>
+                              )}
+                            </View>
+                          </View>
+                        )}
+                        
                         {editandoEsteMembro && (
                           <View style={{ gap: 8, marginTop: 8 }}>
                             <View style={styles.linhaCampos}>
@@ -3446,6 +3598,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 8,
+    gap: 8,
+    width: '100%',
+    overflow: 'hidden',
   },
   botaoDarBaixa: {
     backgroundColor: '#0284C7',
