@@ -166,6 +166,16 @@ function normalizarNome(nome: string): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
+function correspondeAoMembro(descricaoTexto: string, alvoNormalizado: string): boolean {
+  const descNorm = normalizarNome(descricaoTexto);
+  if (!descNorm || !alvoNormalizado) return false;
+  if (descNorm === alvoNormalizado) return true;
+
+  // Escapa caracteres especiais de regex e exige fronteira de palavra/início/fim
+  const escapado = alvoNormalizado.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(^|\\s)${escapado}(\\s|$)`, 'i');
+  return regex.test(descNorm);
+}
 function obterUltimoDiaDoMes(ano: number, mes: number): number {
   return new Date(ano, mes, 0).getDate();
 }
@@ -521,16 +531,16 @@ export default function HomeScreen() {
     setPassoTutorialAtual(0);
     setMostrarModalTutorial(true);
   }
-  function definirValorMensalidadeMembro(
+async function definirValorMensalidadeMembro(
   nomeMembro: string,
   novoValor: number | string | null | undefined
-) {
+): Promise<void> {
   const chave = nomeMembro.trim();
   if (!chave) return;
 
   const numeroLimpo =
     typeof novoValor === 'string'
-      ? Number(novoValor.replace(',', '.').trim())
+      ? Number(novoValor.replace(/\s+/g, '').replace(',', '.').trim())
       : Number(novoValor);
 
   const valorValido =
@@ -540,17 +550,27 @@ export default function HomeScreen() {
     Number.isFinite(numeroLimpo) &&
     numeroLimpo > 0;
 
-  setValoresMensalidadeMembro((anterior) => {
-    const atualizado = { ...anterior };
+  const atualizado: Record<string, number> = { ...valoresMensalidadeMembro };
 
-    if (!valorValido || numeroLimpo === 130) {
-      delete atualizado[chave];
-    } else {
-      atualizado[chave] = Math.round(numeroLimpo * 100) / 100;
-    }
+  if (!valorValido || numeroLimpo === VALOR_MENSALIDADE_PADRAO) {
+    delete atualizado[chave];
+  } else {
+    atualizado[chave] = Math.round(numeroLimpo * 100) / 100;
+  }
 
-    return atualizado;
-  });
+  setValoresMensalidadeMembro(atualizado);
+
+  try {
+    await AsyncStorage.setItem(
+      '@tesouraria_valores_mensalidade_membro',
+      JSON.stringify(atualizado)
+    );
+  } catch {
+    Alert.alert(
+      'Aviso',
+      'Não foi possível salvar o valor personalizado no dispositivo.'
+    );
+  }
 }
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY_MEMBROS)
@@ -1463,10 +1483,9 @@ const mesAtual = obterMesAtualIso();
 
       for (const membro of membrosMensalidade) {
         const alvo = normalizarNome(membro);
-        const pgto = pagamentosNoMes.find((p) => {
-          const descNorm = normalizarNome(p.descricao);
-          return descNorm === alvo || descNorm.includes(alvo);
-        });
+        const pgto = pagamentosNoMes.find((p) =>
+        correspondeAoMembro(p.descricao, alvo)
+      );
 
         if (pgto) {
           pagosNoMes.push({
@@ -1481,9 +1500,13 @@ const mesAtual = obterMesAtualIso();
 
       // 2. Separação automática de atrasados no último dia de cada mês
       const maisAntigoIso =
-        entradasMensalidade.length > 0
-          ? entradasMensalidade[entradasMensalidade.length - 1].dataIso
-          : undefined;
+  entradasMensalidade.length > 0
+    ? entradasMensalidade.reduce<string>(
+        (menorData, atual) =>
+          atual.dataIso < menorData ? atual.dataIso : menorData,
+        entradasMensalidade[0].dataIso
+      )
+    : undefined;
 
       const mesesFechados = listarMesesEncerrados(maisAntigoIso);
 
@@ -1497,13 +1520,11 @@ const mesAtual = obterMesAtualIso();
           const mesesBase = listarMesesEncerrados(mesInicioMembro)
 
           const mesesEmAtraso = mesesBase.filter((mesAno) => {
-            const pagouNesseMes = entradasMensalidade.some((p) => {
-              if (!p.dataIso.startsWith(mesAno)) return false;
-              const descNorm = normalizarNome(p.descricao);
-              return descNorm === alvo || descNorm.includes(alvo);
-            });
-            return !pagouNesseMes;
-          });
+  const pagouNesseMes = entradasMensalidade.some(
+    (p) => p.dataIso.startsWith(mesAno) && correspondeAoMembro(p.descricao, alvo)
+  );
+  return !pagouNesseMes;
+});
 
           const extras = Math.max(
             0,
@@ -1576,12 +1597,22 @@ async function compartilharListaAtrasados() {
     return;
   }
 
-  const linhas = controleMensalidade.atrasados.map(
-    (item) =>
-      `• ${item.nome}: ${item.quantidadeMeses} mês(es) (${item.mesesEmAtraso
-        .map(formatarMesAnoLabel)
-        .join(', ')}) — Devido: ${formatarMoeda(item.valorDevido)}`
-  );
+const linhas = controleMensalidade.atrasados.map((item) => {
+    const partesMeses: string[] = [];
+
+    if (item.mesesEmAtraso.length > 0) {
+      partesMeses.push(item.mesesEmAtraso.map(formatarMesAnoLabel).join(', '));
+    }
+
+    if (item.mesesAtrasoExtras > 0) {
+      partesMeses.push(`${item.mesesAtrasoExtras} mês(es) extra(s)`);
+    }
+
+    const detalheMeses =
+      partesMeses.length > 0 ? ` (${partesMeses.join(' + ')})` : '';
+
+    return `• ${item.nome}: ${item.quantidadeMeses} mês(es)${detalheMeses} — Devido: ${formatarMoeda(item.valorDevido)}`;
+  });
 
   const mensagem = [
     'TESOURARIA FILHOS DE ADONIA 2928',
