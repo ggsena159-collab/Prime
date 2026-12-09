@@ -2209,7 +2209,7 @@ async function compartilharReciboMensalidade(item: Lancamento) {
             <Text style={styles.itemData}>
               Total em aberto:{' '}
               {formatarMoeda(controleMensalidade.totalEmAtrasoGeral)} - Valor
-              fixo: R$ 130,00/mês
+              padrão: R$ 130,00/mês
             </Text>
           </View>
 
@@ -2341,22 +2341,27 @@ async function compartilharReciboMensalidade(item: Lancamento) {
                 marginTop: 4,
               }}
             >
-              {item.mesesEmAtraso[0] && (
-                <TouchableOpacity
-                  style={styles.botaoDarBaixa}
-                  onPress={() =>
-                    preencherLancamentoMensalidadePendente(
-                      item.nome,
-                      item.mesesEmAtraso[0]
-                    )
-                  }
-                >
-                  <Text style={styles.textoModoBotao}>
-                    Quitar {formatarMesAnoLabel(item.mesesEmAtraso[0])} (R$
-                    130)
-                  </Text>
-                </TouchableOpacity>
-              )}
+              {item.mesesEmAtraso[0] && (() => {
+  const valorMensalMembro =
+    valoresMensalidadeMembro[normalizarNome(item.nome)] ?? 130;
+
+  return (
+    <TouchableOpacity
+      style={styles.botaoDarBaixa}
+      onPress={() =>
+        preencherLancamentoMensalidadePendente(
+          item.nome,
+          item.mesesEmAtraso[0]
+        )
+      }
+    >
+      <Text style={styles.textoModoBotao}>
+        Quitar {formatarMesAnoLabel(item.mesesEmAtraso[0])}{' '}
+        ({formatarMoeda(valorMensalMembro)})
+      </Text>
+    </TouchableOpacity>
+  );
+})()}
 
               {isTesoureiro && (
                 <TouchableOpacity
