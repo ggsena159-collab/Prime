@@ -38,9 +38,11 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 type TipoMovimento = 'entrada' | 'saida';
 type FiltroTipo = 'todos' | TipoMovimento;
 
-const CATEGORIAS_ENTRADA = ['MENSALIDADE', 'TRONCO', 'DOAÇÃO'] as const;
+const CATEGORIAS_ENTRADA = ['MENSALIDADE', 'TRONCO', 'DOAÇÃO', 'OUTROS'] as const;
 const CATEGORIAS_SAIDA = ['ÁGUA', 'ENERGIA', 'MANUTENÇÃO', 'OUTROS'] as const;
-const TODAS_CATEGORIAS = [...CATEGORIAS_ENTRADA, ...CATEGORIAS_SAIDA] as const;
+const TODAS_CATEGORIAS = Array.from(
+  new Set([...CATEGORIAS_ENTRADA, ...CATEGORIAS_SAIDA])
+);
 
 interface AnexoComprovante {
   uri: string;
@@ -1301,7 +1303,13 @@ const mesAtual = obterMesAtualIso();
         Alert.alert('Atenção', 'Indica a data no formato DD/MM/AAAA.');
         return;
       }
-
+      if (categoria === 'OUTROS' && !descricao.trim()) {
+  Alert.alert(
+    'Atenção',
+    'Indica uma observação ou descrição para lançamentos em OUTROS.'
+  );
+  return;
+}
       const descFinal =
         descricao.trim() ||
         (tipo === 'entrada' && categoria === 'MENSALIDADE' && membroSelecionado
@@ -1880,25 +1888,32 @@ async function compartilharReciboMensalidade(item: Lancamento) {
                 <View style={styles.card}>
                   <Text style={styles.secaoTitulo}>Resumo por Categoria</Text>
                   <View style={styles.gridCategorias}>
-                    {TODAS_CATEGORIAS.map((cat) => {
-                      const isEntrada = CATEGORIAS_ENTRADA.includes(
-                        cat as (typeof CATEGORIAS_ENTRADA)[number]
-                      );
-                      return (
-                        <View key={cat} style={styles.boxCategoriaResumo}>
-                          <Text style={styles.nomeCategoriaResumo}>{cat}</Text>
-                          <Text
-                            style={[
-                              styles.valorCategoriaResumo,
-                              isEntrada ? styles.textoEntrada : styles.textoSaida,
-                            ]}
-                          >
-                            {formatarMoeda(totais.porCategoria[cat] || 0)}
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
+  {TODAS_CATEGORIAS.map((cat) => {
+    const isNeutro = cat === 'OUTROS';
+    const isEntrada =
+      !isNeutro &&
+      CATEGORIAS_ENTRADA.includes(
+        cat as (typeof CATEGORIAS_ENTRADA)[number]
+      );
+    return (
+      <View key={cat} style={styles.boxCategoriaResumo}>
+        <Text style={styles.nomeCategoriaResumo}>{cat}</Text>
+        <Text
+          style={[
+            styles.valorCategoriaResumo,
+            isNeutro
+              ? { color: '#E2E8F0' }
+              : isEntrada
+                ? styles.textoEntrada
+                : styles.textoSaida,
+          ]}
+        >
+          {formatarMoeda(totais.porCategoria[cat] || 0)}
+        </Text>
+      </View>
+    );
+  })}
+</View>
                 </View>
 
                 {isTesoureiro && (
